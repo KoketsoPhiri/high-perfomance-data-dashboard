@@ -32,7 +32,6 @@ const DataRow = React.memo(DataRowComponent);
 
 DataRow.displayName = 'DataRow';
 
-
 const Page: React.FC = () => {
   const [items, setItems] = useState<ItemData[]>([]);
   const [offset, setOffset] = useState<number>(0);
@@ -41,26 +40,32 @@ const Page: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const totalRecords = useRef<number>(0);
 
-  const observerTarget = useRef<HTMLDivElement | null>(null); 
-  
+  const observerTarget = useRef<HTMLDivElement | null>(null);
+
   const fetchData = useCallback(async () => {
     if (isLoading || !hasMore) return;
-    
+
     setIsLoading(true);
     setError(null);
 
-    const fetchUrl = `${API_URL}?limit=50&offset=${offset}`;
-
     try {
-      const { data: result } = await axios.get<ApiResponse>(fetchUrl); 
+      const { data: result } = await axios.get<ApiResponse>(
+        `/api/items?limit=50&offset=${offset}`
+      );
 
-      setItems(prevItems => [...prevItems, ...result.data]);
-      setOffset(prevOffset => prevOffset + result.meta.count);
+      // De-duplicate data
+      setItems(prev => {
+        const combined = [...prev, ...result.data];
+        const unique = Array.from(new Map(combined.map(i => [i.id, i])).values());
+        return unique;
+      });
+
+      setOffset(prev => prev + result.meta.count);
       setHasMore(result.meta.hasMore);
       totalRecords.current = result.meta.total;
+
     } catch (e) {
-      console.error('Fetching error:', e);
-      setError('Failed to fetch data. Check your Next.js API route and external PHP server.');
+      setError('Failed to fetch data. Ensure your PHP server is running.');
     } finally {
       setIsLoading(false);
     }
@@ -72,48 +77,30 @@ const Page: React.FC = () => {
 
   useEffect(() => {
     if (!hasMore || isLoading || !observerTarget.current) return;
-    
-    const currentTarget = observerTarget.current;
 
-    const callback: IntersectionObserverCallback = (entries) => {
-      const target = entries[0];
-      if (target.isIntersecting && !isLoading) {
-        fetchData();
-      }
-    };
+    const observer = new IntersectionObserver(entries => {
+      if (entries[0].isIntersecting && !isLoading) fetchData();
+    }, { rootMargin: '200px' });
 
-    const observer = new IntersectionObserver(callback, {
-      root: null,
-      rootMargin: '200px',
-      threshold: 0.1,
-    });
-    
-    if (currentTarget) {
-        observer.observe(currentTarget);
-    }
+    observer.observe(observerTarget.current);
 
-    return () => {
-      if (currentTarget) {
-        observer.unobserve(currentTarget);
-      }
-    };
-  }, [hasMore, isLoading, fetchData]); 
-
+    return () => observer.disconnect();
+  }, [hasMore, isLoading, fetchData]);
 
   return (
     <main className="min-h-screen bg-gray-50 p-4 sm:p-8">
       <div className="max-w-4xl mx-auto bg-white shadow-xl rounded-xl overflow-hidden">
-        
+
         <header className="p-6 bg-indigo-700 text-white shadow-md">
           <h1 className="text-3xl font-bold">High-Performance Data Dashboard</h1>
           <p className="text-indigo-200 mt-1">
-            Displaying {items.length} of {totalRecords.current || '...'} records using Infinite Scroll via Next.js API Proxy
+            Displaying {items.length} of {totalRecords.current || '...'} records
           </p>
         </header>
 
-        <section className="max-h-[70vh] overflow-y-auto" aria-live="polite">
+        <section className="max-h-[70vh] overflow-y-auto">
           {error && (
-            <div role="alert" className="p-6 bg-red-100 text-red-800 border-l-4 border-red-500">
+            <div className="p-6 bg-red-100 text-red-800 border-l-4 border-red-500">
               {error}
             </div>
           )}
@@ -125,24 +112,15 @@ const Page: React.FC = () => {
           </div>
 
           {hasMore && (
-            <div ref={observerTarget} className="p-6 text-center" role="status">
-              <div className={`
-                ${isLoading ? 'block' : 'hidden'} 
-                w-6 h-6 border-4 border-indigo-300 border-t-indigo-600 rounded-full animate-spin mx-auto 
-              `}></div>
+            <div ref={observerTarget} className="p-6 text-center">
+              <div className={`${isLoading ? 'block' : 'hidden'} w-6 h-6 border-4 border-indigo-300 border-t-indigo-600 rounded-full animate-spin mx-auto`}></div>
               <p className="text-gray-500 mt-2">Loading more data...</p>
             </div>
           )}
 
-          {!hasMore && items.length > 0 && (
-            <div className="p-6 text-center text-gray-500 font-medium">
-              You have reached the end of all {totalRecords.current} records.
-            </div>
-          )}
-
-          {items.length === 0 && !isLoading && !error && (
+          {!hasMore && (
             <div className="p-6 text-center text-gray-500">
-              No data loaded yet. Starting initial fetch.
+              You have reached the end of all {totalRecords.current} records.
             </div>
           )}
         </section>
